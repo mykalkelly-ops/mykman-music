@@ -2,6 +2,7 @@
 {% block content %}
 <h1>MYKMAN Music</h1>
 
+{% if request.state.is_admin %}
 <section class="panel" style="padding:1rem 1.25rem; margin-bottom:1.25rem;">
   <h2 style="margin-top:0;">Bio</h2>
   <p style="color:#888; margin-top:0;">A living memoir through music and data. The numbers are public. The writing is the interior.</p>
@@ -44,6 +45,8 @@
     </a>
   </div>
 </section>
+
+{% endif %}
 
 {% if request.state.is_admin and (review_songs or review_albums or review_artists) %}
 <section class="panel" style="padding:1rem 1.25rem; margin-bottom:1.25rem;">
@@ -147,6 +150,7 @@ pollEnrich();
   The long-term archive is open-ended; the goal is signal, not finishing every possible matchup.
 </p>
 
+{% if request.state.is_admin %}
 <h2>Recent MYK Thoughts</h2>
 {% if recent_notes %}
 <table>
@@ -164,6 +168,7 @@ pollEnrich();
 </table>
 {% else %}
 <p style="color:#888">No thoughts yet.</p>
+{% endif %}
 {% endif %}
 
 <h2><a href="/stats">Monthly playlists</a></h2>

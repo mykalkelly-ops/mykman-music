@@ -1,4 +1,5 @@
 {# reusable notes-on-detail-page block #}
+{% if request.state.is_admin %}
 <section id="notes" style="margin-top:2rem;">
   <div style="display:flex; justify-content:space-between; align-items:baseline;">
     <h2 style="margin:0;">MYK Thoughts on this {{ target_type }}</h2>
@@ -48,3 +49,4 @@
   .note-body code { background:rgba(255,255,255,0.96); padding:0.1rem 0.35rem; border-radius:3px; }
   .note-body blockquote { border-left:3px solid var(--pink); padding-left:0.9rem; color:var(--text-dim); margin:0.5rem 0; }
 </style>
+{% endif %}

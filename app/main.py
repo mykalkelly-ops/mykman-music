@@ -311,6 +311,14 @@ async def inject_admin_flag(request: Request, call_next):
     # make is_admin available to all templates via request.state
     request.state.is_admin = is_admin(request)
     request.state.kofi_url = KOFI_URL
+    # Keep the writing area private while it is being prepared, including
+    # published/subscriber entries reached through old links or comment APIs.
+    path = request.url.path.rstrip("/")
+    if not request.state.is_admin and any(
+        path == prefix or path.startswith(prefix + "/")
+        for prefix in ("/notes", "/thoughts", "/api/notes")
+    ):
+        return HTMLResponse("Not found", status_code=404)
     return await call_next(request)
 
 

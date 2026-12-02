@@ -272,7 +272,7 @@
   <a href="/albums">Albums</a>
   <a href="/artists">Artists</a>
   <a href="/stats">Stats</a>
-  <a href="/notes">MYK Thoughts</a>
+  {% if request.state.is_admin %}<a href="/notes">MYK Thoughts</a>{% endif %}
   {% if request.state.is_admin %}<a href="/album-queue">Album Queue</a>{% endif %}
     {% if request.state.is_admin %}<a href="/listening">Listening Queue</a>{% endif %}
   {% if request.state.is_admin %}<a href="/library-import">Import Library</a>{% endif %}
