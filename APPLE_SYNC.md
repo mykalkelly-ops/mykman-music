@@ -17,6 +17,16 @@ tracks into rankings or infer completion from library membership, downloads,
 or chronological order. Track and album completion remain unknown. A failed
 page clears the preview, and nothing is saved from a partial scan.
 
+Recovery scan reliability update (prepared locally after an observed Apple
+HTTP 500): each request times out after 30 seconds. Recovery retries transient
+network/server failures twice, reports the number of pages/tracks read, and
+retains completed pages in memory in the same browser tab for a resume attempt.
+Refreshing or closing the tab discards that unsaved checkpoint. Switching Apple
+authorization or signing out clears it; credentials are never sent in the saved
+inventory. Partial scans still cannot be imported. Pagination keeps a 100-song
+page size even when Apple's next link omits the limit. Other monthly playlist
+previews retain their fail-closed behavior without recovery checkpoints.
+
 After a complete scan, **Save inventory and open queue** saves the inventory
 to separate listening tables, without adding unheard tracks to rankings.
 The scan also requests recent played tracks. An unavailable history endpoint

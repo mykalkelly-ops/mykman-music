@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 function setup() {
   const elements = {};
-  const context = vm.createContext({Date, console, document: {getElementById: id => elements[id] ||= {style:{}, textContent:''}}, window:{}, fetch:async()=>{}, MusicKit:{getInstance:()=>({musicUserToken:'test'})}});
+  const context = vm.createContext({Date, console, AbortController, setTimeout, clearTimeout, document: {getElementById: id => elements[id] ||= {style:{}, textContent:''}}, window:{}, fetch:async()=>{}, MusicKit:{getInstance:()=>({musicUserToken:'test'})}});
   const source = readFileSync('app/templates/apple_music.html','utf8').split('<script>')[1].split('</script>')[0];
   vm.runInContext(source, context);
   vm.runInContext("developerToken='test'; developerTokenAt=Date.now(); musicConfigured=true;",context);
@@ -86,4 +86,50 @@ test('save sends inventory without Apple tokens and preserves retry after failur
   s.context.fetch=async()=>({ok:true});
   await s.run('saveListeningRecovery()');
   assert.equal(s.context.window.location.href,'/listening');
+});
+
+test('temporary Apple 500 retries the same page and reports progress',async()=>{
+  const s=setup(); let calls=[], progress=[];
+  s.context.reportProgress=n=>progress.push(n);
+  s.context.fetch=async url=>{
+    calls.push(url);
+    return calls.length===1?{ok:false,status:500}:{ok:true,json:async()=>({data:[{id:'one'}]})};
+  };
+  const rows=await s.run("fetchAllLibraryPages('/v1/me/library/songs?limit=100',{musicUserToken:'test'},{retries:2,retryDelayMs:0,onProgress:reportProgress})");
+  assert.equal(rows.length,1);
+  assert.equal(calls.length,2);
+  assert.equal(calls[0],calls[1]);
+  assert.deepEqual(progress,[1]);
+});
+
+test('failed page can resume without re-reading or duplicating completed pages',async()=>{
+  const s=setup(); let calls=[];
+  s.run("var checkpoint={rows:[],visited:new Set(),next:'/v1/me/library/songs?limit=100'}");
+  s.context.fetch=async url=>{
+    calls.push(url);
+    return calls.length===1?{ok:true,json:async()=>({data:[{id:'one'}],next:'/v1/me/library/songs?offset=100'})}:{ok:false,status:500};
+  };
+  await assert.rejects(s.run("fetchAllLibraryPages('',{musicUserToken:'test'},{checkpoint})"),/HTTP 500/);
+  assert.equal(s.run('checkpoint.rows.length'),1);
+  s.context.fetch=async url=>{calls.push(url);return {ok:true,json:async()=>({data:[{id:'two'}]})};};
+  const rows=await s.run("fetchAllLibraryPages('',{musicUserToken:'test'},{checkpoint})");
+  assert.equal(rows.length,2);
+  assert.equal(calls[1],calls[2]);
+  assert.match(calls[2],/limit=100/);
+  assert.equal(s.run('checkpoint.next'),null);
+});
+
+test('authorization errors are not retried',async()=>{
+  const s=setup(); let calls=0;
+  s.context.fetch=async()=>{calls++;return {ok:false,status:403};};
+  await assert.rejects(s.run("fetchAllLibraryPages('/v1/me/library/songs',{musicUserToken:'test'},{retries:2,retryDelayMs:0})"),/HTTP 403/);
+  assert.equal(calls,1);
+});
+
+test('a hung Apple request times out',async()=>{
+  const s=setup();
+  s.context.fetch=async(url,options)=>new Promise((resolve,reject)=>{
+    options.signal.addEventListener('abort',()=>{const error=new Error('Aborted');error.name='AbortError';reject(error);});
+  });
+  await assert.rejects(s.run("fetchAllLibraryPages('/v1/me/library/songs',{musicUserToken:'test'},{timeoutMs:5})"),/timed out/);
 });

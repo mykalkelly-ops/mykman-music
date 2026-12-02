@@ -247,6 +247,9 @@ async function unauthorizeMusicKit() {
     await music.unauthorize();
     lastMonthPlaylistPayload = null;
     recoveryInventory = null;
+    recoveryCheckpoint = null;
+    recoveryScanAccount = null;
+    document.getElementById('recovery-button').textContent = 'Scan full library';
     document.getElementById('recovery-save').disabled = true;
     setMusicStatus('MusicKit signed out.');
     showMusicOutput({authorized: false});
@@ -323,6 +326,9 @@ async function fetchPlaylistTracks(music, playlistId) {
 
 let recoveryInventory = null;
 let recoveryBusy = false;
+// Unsaved pages stay in memory in this tab, never in ranking records.
+let recoveryCheckpoint = null;
+let recoveryScanAccount = null;
 
 async function previewListeningRecovery() {
   const button = document.getElementById('recovery-button');
@@ -338,8 +344,17 @@ async function previewListeningRecovery() {
     const music = musicConfigured ? MusicKit.getInstance() : await configureMusicKit();
     if (!music) throw new Error('Could not configure Apple Music.');
     if (!music.musicUserToken) await music.authorize();
-    status.textContent = 'Reading all pages of your Apple Music library…';
-    const songs = await fetchAllLibraryPages('/v1/me/library/songs?limit=100', music);
+    if (recoveryScanAccount !== music.musicUserToken || !recoveryCheckpoint || !recoveryCheckpoint.next) {
+      recoveryCheckpoint = {rows:[], visited:new Set(), next:'/v1/me/library/songs?limit=100'};
+      recoveryScanAccount = music.musicUserToken;
+    }
+    const progress = () => `Read ${recoveryCheckpoint.rows.length.toLocaleString()} tracks across ${recoveryCheckpoint.visited.size} pages`;
+    status.textContent = `${progress()}. Reading your library...`;
+    const songs = await fetchAllLibraryPages('/v1/me/library/songs?limit=100', music, {
+      checkpoint:recoveryCheckpoint, retries:2,
+      onProgress:() => { status.textContent = `${progress()}. Reading your library...`; },
+      onRetry:(attempt) => { status.textContent = `${progress()}. Apple request failed; retrying this page (${attempt}/2)...`; }
+    });
     let recent = [], recentWarning = '';
     try {
       recent = await fetchAllLibraryPages('/v1/me/recent/played/tracks?types=songs,library-songs&limit=30', music);
@@ -364,9 +379,12 @@ async function previewListeningRecovery() {
   } catch (error) {
     output.textContent = '';
     output.style.display = 'none';
-    status.textContent = `Scan incomplete: ${String(error.message || error)} No partial result was saved.`;
+    if (error.restartRequired) recoveryCheckpoint = null;
+    const retained = recoveryCheckpoint ? recoveryCheckpoint.rows.length : 0;
+    status.textContent = `Scan incomplete: ${String(error.message || error)} No partial inventory was saved. ${retained ? `${retained.toLocaleString()} tracks remain in this tab; click Resume library scan to continue. Keep this tab open.` : 'Please retry the scan.'}`;
   } finally {
     button.disabled = false;
+    button.textContent = recoveryCheckpoint && recoveryCheckpoint.next && recoveryCheckpoint.rows.length ? 'Resume library scan' : 'Scan full library';
   }
 }
 
@@ -406,22 +424,57 @@ function summarizeRecoveryLibrary(songs) {
   return {tracks:seen.size, artists:artists.size, albums:rows};
 }
 
-async function fetchAllLibraryPages(path, music) {
+async function fetchAllLibraryPages(path, music, options = {}) {
   if (!music.musicUserToken) throw new Error('Connect your Apple Music account first.');
-  const rows = [], visited = new Set();
+  const state = options.checkpoint || {rows:[], visited:new Set(), next:path};
+  const rows = state.rows, visited = state.visited;
+  path = state.next;
   while (path) {
-    if (!(path.startsWith('/v1/me/library/') || path.startsWith('/v1/me/recent/played/tracks?')) || visited.has(path)) throw new Error('Invalid library pagination response. Please retry the preview.');
-    visited.add(path);
+    if (path.startsWith('/v1/me/library/songs?') && !/[?&]limit=/.test(path)) path += '&limit=100';
+    if (!(path.startsWith('/v1/me/library/') || path.startsWith('/v1/me/recent/played/tracks?')) || visited.has(path)) {
+      const error = new Error('Invalid library pagination response. Please restart the scan.');
+      error.restartRequired = true;
+      throw error;
+    }
+    state.next = path;
     const token = developerToken && Date.now() - developerTokenAt < 50 * 60 * 1000 ? developerToken : await generateToken(false);
     if (!token) throw new Error('Could not authorize the library request.');
-    const response = await fetch(`https://api.music.apple.com${path}`, {headers: {
-      Authorization: `Bearer ${token}`, 'Music-User-Token': music.musicUserToken
-    }});
-    if (!response.ok) throw new Error(`Apple Music could not read the library (${response.status}). No partial preview will be imported.`);
-    const payload = await response.json();
-    if (!Array.isArray(payload.data)) throw new Error('Apple Music returned an incomplete library response.');
+    let payload;
+    for (let attempt = 0; ; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), options.timeoutMs || 30000);
+      try {
+        const response = await fetch(`https://api.music.apple.com${path}`, {signal:controller.signal, headers: {
+          Authorization: `Bearer ${token}`, 'Music-User-Token': music.musicUserToken
+        }});
+        if (!response.ok) {
+          const error = new Error(`Apple Music could not read the library (HTTP ${response.status}).`);
+          error.retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+          throw error;
+        }
+        payload = await response.json();
+        if (!Array.isArray(payload.data)) {
+          const error = new Error('Apple Music returned an incomplete library response.');
+          error.retryable = false;
+          throw error;
+        }
+        break;
+      } catch (error) {
+        if (attempt >= (options.retries || 0) || error.retryable === false) {
+          if (error.name === 'AbortError') throw new Error('Apple Music request timed out.');
+          throw error;
+        }
+        if (options.onRetry) options.onRetry(attempt + 1);
+        await new Promise(resolve => setTimeout(resolve, options.retryDelayMs ?? 500 * (2 ** attempt)));
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     rows.push(...payload.data);
-    path = payload.next || null;
+    visited.add(path);
+    state.next = payload.next || null;
+    if (options.onProgress) options.onProgress(rows.length);
+    path = state.next;
   }
   return rows;
 }
